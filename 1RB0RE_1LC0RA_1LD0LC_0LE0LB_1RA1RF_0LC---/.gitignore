@@ -1,0 +1,15 @@
+# built or downloaded, not part of the repository
+gpu/engine5
+gpu/engine6
+gpu/engine7
+gpu/*.exe
+gpu/*.bin
+gpu/*.walk
+gpu/t24g19.*
+gpu/t25g19.*
+gpu/sh_*
+rocq/checker/checker
+records/
+work/
+__pycache__/
+*.tar
