@@ -21,7 +21,8 @@ from proof_log import ProofLog, record_ckpt, tape_dec
 from stream_hybrid import engine_records, closed_entries, GPU
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-S0, B = 72, 24                      # GPU periods are run at W(24) on one GPU
+S0 = 72
+B = 24                              # the base word of the GPU periods (--base: 24, 23 or 22)
 CM, LF, TGT = 64, 10 ** 9, 140 - S0    # checker limits: cut moves per signal, cell steps per crossing, pairs to keep above S0
 A, Bb = '010', '011'
 
@@ -55,10 +56,9 @@ def check(plog, k, checker, tag):
         return False, 'record %d is the outcome: use the halting-period check' % (k + 1)
     odd, kw, low, cells, ck = config(rec)
     periods = (nxt['n'] - rec['n']) // 4 ** B
-    assert periods * 4 ** B == nxt['n'] - rec['n'] and periods in (1, 4)
-    gpu, period = list(ck['gpu']), ck['period']
-    if ck['B'] == 25:                 # the same boundary seen from W(24): pair 24 at rest, class x4
-        gpu, period = [2] + gpu, 4 * period
+    assert periods * 4 ** B == nxt['n'] - rec['n']
+    d = ck['B'] - B                   # the same boundary seen from W(B): pairs B.. at rest, class x 4^d
+    gpu, period = [2] * d + list(ck['gpu']), ck['period'] * 4 ** d
     t0 = time.time()
     work = tempfile.mkdtemp(prefix='spot_')
     rp, sp = os.path.join(work, 'records.txt'), os.path.join(work, 'state.txt')
@@ -89,8 +89,8 @@ def check(plog, k, checker, tag):
     for f in (rp, sp):
         os.remove(f)
     os.rmdir(work)
-    info = '%d period(s) of 4^24, cut %d -> %d (log %d -> %d), activations in the log %d, %.0f s GPU, %.0f s checker' % (
-        periods, S0 + len(ck['hyb']['st']), S0 + len(up), rec['hyb']['C'], nxt['hyb']['C'],
+    info = '%d period(s) of 4^%d, cut %d -> %d (log %d -> %d), activations in the log %d, %.0f s GPU, %.0f s checker' % (
+        periods, B, S0 + len(ck['hyb']['st']), S0 + len(up), rec['hyb']['C'], nxt['hyb']['C'],
         nxt['hyb']['activations'] - rec['hyb']['activations'], t_gpu, t_chk)
     if bad:
         return False, 'DIFFERENT in %s; %s' % (', '.join(bad), info)
@@ -122,7 +122,7 @@ def low_bounces(st, odd, nbounces, NS, OUT):
 
 
 def check_halt(plog, checker, tag):
-    """The halting period: from the last state record, the GPU runs whole periods of 4^24, then 4^20
+    """The halting period: from the last state record, the GPU runs whole periods of 4^B, then 4^20
     and 4^16 bounces up to the one containing the halt, the CPU the pair rule for the bounces left
     before the halting bounce (in records of 65,536), and the checker the halting bounce itself."""
     from contact_fast import NS, OUT
@@ -130,26 +130,27 @@ def check_halt(plog, checker, tag):
     assert out['kind'] == 'outcome' and out['status'] == 'HALT'
     odd0, kw, low, cells, ck = config(rec)
     left = out['n'] - rec['n']            # whole bounces before the halting one
-    gpu, period, n = list(ck['gpu']), ck['period'], rec['n']
-    if ck['B'] == 25:
-        gpu, period = [2] + gpu, 4 * period
+    d = ck['B'] - B
+    gpu, period, n = [2] * d + list(ck['gpu']), ck['period'] * 4 ** d, rec['n']
     t0 = time.time()
     work = tempfile.mkdtemp(prefix='spot_')
     rp, sp = os.path.join(work, 'records.txt'), os.path.join(work, 'state.txt')
     plan = []
     with open(rp, 'w') as f:
-        for lev in (24, 20, 16):
+        levels = [B, 20, 16]
+        for li, lev in enumerate(levels):
             m = left // 4 ** lev
             plan.append('%d x 4^%d' % (m, lev))
             if m:
-                for p, codes, dv, st in engine_records(lev, gpu, m, period if lev == 24 else 0, tag):
+                for p, codes, dv, st in engine_records(lev, gpu, m, period if lev == B else 0, tag):
                     code = (np.asarray(codes, dtype=np.uint8) + 48).tobytes().decode() if len(codes) else '-'
                     f.write('%d %d %s %s\n' % (4 ** lev, closed_entries(lev) + dv,
                                                ''.join(map(str, [3] + [2] * (lev - 1) + list(st))), code))
                     gpu = list(st)
             left -= m * 4 ** lev
             n += m * 4 ** lev
-            gpu = [2] * 4 + gpu           # the next level down: pairs lev-4 .. lev-1 at rest at this boundary
+            nxt_lev = levels[li + 1] if li + 1 < len(levels) else 12
+            gpu = [2] * (lev - nxt_lev) + gpu     # the next level down: those pairs at rest at this boundary
         st = np.array([3] + [2] * 11 + gpu, dtype=np.int8)
         assert len(st) == S0
         plan.append('%d bounces on the CPU, then the halting bounce' % left)
@@ -196,7 +197,11 @@ def main(argv):
     ap.add_argument('logdir')
     ap.add_argument('records', nargs='+')
     ap.add_argument('--seed', type=int, default=None)
+    ap.add_argument('--base', type=int, choices=(24, 23, 22), default=24,
+                    help='base word of the GPU periods: 24 (32 GB cards), 23 (16 GB), 22 (8 GB)')
     a = ap.parse_args(argv)
+    global B
+    B = a.base
     plog = ProofLog(a.logdir, readonly=True)
     last = plog.count - 2                    # the last state record with a state record after it
     rng = random.Random(a.seed)

@@ -1,0 +1,3 @@
+HALT during bounce 401471155470246803279 (counted from the blank tape); halting step count 1047664076384998016388098204077682431819578
+cut 140, min cut 140, cut moves 0
+proof log: 104647 records, Merkle root 98057733c9c8496953d2d64231adfa93f11be1d07ce660dc8a681d4442bf464b

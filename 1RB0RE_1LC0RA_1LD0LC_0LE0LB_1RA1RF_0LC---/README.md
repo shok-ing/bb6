@@ -13,6 +13,7 @@ step; the records and logs count the steps before it, …,840,245).
 | Proved in Rocq (no axioms) | a checker program that matches the machine: a halt it reports is a halt of the machine, at exactly the step it reports (`machine_halts_oracle`) |
 | Not proved | that the GPU-optimized code that ran is equivalent to that checker (see [Trust](#trust)) |
 | Records | 671,838 records of the complete state, one per period of 4²⁴ or 4²⁵ bounces, each re-runnable on its own |
+| Checked | see [`VERIFICATION.md`](VERIFICATION.md) |
 
 ## How the machine works
 
@@ -88,29 +89,33 @@ mathematics the GPU relies on (periods, summary tables, the half-stored base wor
 **Not proved:** that the GPU-optimized code that ran, the CUDA engines and the Python driver in
 [`sim/`](sim), is equivalent to that checker. What supports it:
 * the checker itself, run on the GPU's output from a record, reaches the next record exactly (wall,
-  lowest pairs, tape, step count) for 29 periods of the run ([`sim/spot_check.py`](sim/spot_check.py)):
-  12 plain ones, 15 in which signals reached the junction (among them the contact period and the
-  run's only cut move), the switch to periods of 4²⁵, and the halting period, where it halts at the
-  same step, computing the last bounce with its own proved formula instead of the extrapolation;
+  lowest pairs, tape, step count) for every one of the 1,784 periods in which something reached the
+  cut, the only periods in which the cell-level part does anything (among them contact and the run's
+  only cut move), and for a dozen plain ones ([`sim/spot_check.py`](sim/spot_check.py)); on the
+  halting period it halts at the same step, computing the last bounce with its own proved formula
+  instead of the extrapolation;
 * the driver matched the checker's step count at 400 record boundaries of this machine (to bounce
   102,748), and the literal machine's halting step on shorter tapes of the same kind;
 * the base words are reproducible from the counter rule and checked by hash;
 * the last stretch (records 670,001 to the halt, 7,300 periods of 4²⁴) was re-run with `engine5` on
   W(24) instead of `engine7` on W(25): same halting bounce, step count and final tape.
 
-The checker has not been run over every period: that needs the GPU's signal stream for each one,
-which the records do not keep, so it means re-running the GPU part (about 70 GPU-hours).
+The checker has not been run over every period: in the other 670,000 nothing reaches the cut, and
+checking them too needs the GPU's signal stream for each one, which the records do not keep, so it
+means re-running the GPU part (about 70 GPU-hours).
 
 **Hardware faults:** a bit flip during the run would make exactly one record disagree with a re-run
 of the record before it. Every transition can be re-run on its own ([`VERIFY.md`](VERIFY.md)), but
-ruling a flip out means re-running all 671,837 of them (about 70 hours of one RTX 5090, splittable
-over any number of GPUs); so far about 1,900 have been re-run, including the last 1,836, all matching.
+ruling a flip out means re-running all 671,837 of them (about 75 hours of one RTX 5090, splittable
+over any number of GPUs, which can be 16 or 8 GB cards with a smaller base word); so far about 3,600
+have been re-run, all matching: the last 1,836, and the 1,784 in which something reached the cut.
 
 ## Files
 
 | Path | Contents |
 |---|---|
 | [`VERIFY.md`](VERIFY.md) | how to check each part, from one minute to the whole run |
+| [`VERIFICATION.md`](VERIFICATION.md) | every check of the run so far |
 | [`rocq/`](rocq) | the Rocq proofs, the build script and the extracted checker's driver |
 | [`sim/`](sim) | the program that ran (Python and numba), and the checks `check_log.py` and `spot_check.py` |
 | [`gpu/`](gpu) | the CUDA engines that ran, base-word generation and hashes |

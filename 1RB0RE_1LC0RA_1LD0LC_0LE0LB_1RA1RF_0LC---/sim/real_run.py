@@ -3,7 +3,8 @@ table stages) streaming into the contact hybrid at stage 72, with exact descent 
 deep disturbance (stream_hybrid.Runner.drive).
 
 Resumes from real_run_ckpt.pkl if present, otherwise from the checkpoint at bounce 348 + 384 * 4^24
-(../run/start.json, record 0 of the proof log; sim/start.py recomputes it from the blank tape).
+(../run/start.json, record 0 of the proof log; sim/start.py recomputes it from the blank tape), or from
+the checkpoint (a pickle) named by START_CK.
 Writes real_run_log.txt (a line every 100 periods) and, at the end, real_run_result.txt.
 
 Every period boundary is also appended to the proof log (proof/, see proof_log.py): the full state
@@ -56,7 +57,10 @@ def main():
     else:
         if rec.plog.count:
             raise SystemExit('%s holds a proof log but there is no checkpoint; move it away first' % PROOF)
-        ck = record_ckpt(decode(open(os.path.join(os.path.dirname(HERE), 'run', 'start.json'), 'rb').read().strip()))
+        if os.environ.get('START_CK'):
+            ck = pickle.load(open(os.environ['START_CK'], 'rb'))
+        else:
+            ck = record_ckpt(decode(open(os.path.join(os.path.dirname(HERE), 'run', 'start.json'), 'rb').read().strip()))
         r0 = rec.start(ck)
         line = rec.commit(r0)
         # save the start as a checkpoint at once: record 0 is already on disk, and a run that

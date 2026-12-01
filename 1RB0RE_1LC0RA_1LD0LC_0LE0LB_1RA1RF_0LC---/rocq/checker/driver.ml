@@ -161,12 +161,13 @@ let () =
     | None -> (match run Oracle.RSelf s with
                | Ok s' -> incr selfb; by_bounce s' (left - 1)
                | Error stop -> failwith (Printf.sprintf "bounce by bounce: stop %d" stop)) in
+  let print_state tag s =
+    Printf.printf "%s odd %d\n%s k %s\n%s low %s\n%s up %s\n%s L %s\n%s acc %s\n"
+      tag (if s.odd then 1 else 0) tag (Z.to_string (big_of_n s.k)) tag (string_of_qs s.low)
+      tag (string_of_qs s.up) tag (string_of_bits s.l) tag (Z.to_string (big_of_n s.acc)) in
   let finish s =
     Printf.printf "records done: %s steps from the start\n" (total s.acc Z.zero);
-    if from_state <> None then
-      Printf.printf "end odd %d\nend k %s\nend low %s\nend up %s\nend L %s\nend acc %s\n"
-        (if s.odd then 1 else 0) (Z.to_string (big_of_n s.k)) (string_of_qs s.low) (string_of_qs s.up)
-        (string_of_bits s.l) (Z.to_string (big_of_n s.acc));
+    if from_state <> None then print_state "end" s;
     None in
   (* gpu = the engine's stages are on the GPU (engine records); otherwise all stages are on the CPU *)
   let rec go s gpu =
@@ -177,6 +178,12 @@ let () =
           let len = rec_len r in
           (match run (Oracle.RGpu r) s with
            | Ok s' -> incr periods; go s' true
+           | Error stop when from_state <> None && len > 65536 ->
+               (* from a given configuration, a long record is not redone bounce by bounce here: report
+                  where it stopped, with the state at the record's start, so the caller can split it *)
+               Printf.printf "stopped in record %d (code %d)\n" !periods stop;
+               print_state "stop" s;
+               exit 3
            | Error _ ->
                (* a halt (3) or stuck (>= 4) inside this record: redo it bounce by bounce, all on the CPU *)
                let s = match run (Oracle.RPart 0) s with Ok s' -> incr parts; s' | Error _ -> assert false in

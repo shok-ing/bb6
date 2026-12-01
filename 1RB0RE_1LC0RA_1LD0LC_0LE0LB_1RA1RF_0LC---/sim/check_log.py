@@ -13,10 +13,12 @@ record, if j is the outcome).
   --mode same   rerun with the production setup (the record's own top level: W(24) on one GPU with
                 engine5; W(25) needs the split base on several GPUs, BB6_TOP=25 and engine7);
                 every kind of transition: plain periods, descents and climbs, the outcome
-  --mode w24    for the W(25) records (560,000 on): run each period of W(25) as 4 periods of W(24)
-                on one GPU, a different base word and engine from the run's, and compare at every
-                W(25) boundary; the end of the log is located from W(24) down, and the outcome
+  --mode w24    run each record as periods of W(24) on one GPU (for the W(25) records, 560,000 on:
+                4 periods each, a different base word and engine from the run's), comparing at every
+                record boundary; the end of the log is located from W(24) down, and the outcome
                 record must come out the same
+  --mode w23    the same with W(23) (7.8 GB, about 13 GB in use: 16 GB cards), 4 or 16 periods a record
+  --mode w22    the same with W(22) (2.6 GB, about 6 GB in use: 8 GB cards), 16 or 64 periods a record
   --mode w20    rerun each plain 24-stage period as 256 periods of the 20-stage word, which has no
                 tables: a different GPU computation of the same bounces. Other transitions are
                 skipped (and counted) in this mode
@@ -128,41 +130,42 @@ def check_same(plog, run, i, j):
     return True, 'OK', kinds
 
 
-def check_w24(plog, run, i, j):
-    """Rerun records i..j, all at period boundaries of W(25) (record 560,000 on: its last W(24)
-    record is W(25)-aligned), as periods of W(24) on one GPU. Returns like check_same."""
+def check_small(plog, run, i, j, b):
+    """Rerun records i..j (state records at W(24) or W(25)) as periods of the smaller word W(b), b = 22,
+    23 or 24, on one GPU, and compare at every record boundary: each record of W(B) is 4^(B-b) periods
+    of W(b), with pairs b..B-1 at rest at the boundary. The period label is taken from the log (the
+    engine checks the table class at the start; the rest of the label is bookkeeping). Returns like
+    check_same."""
     rec_i = plog.record(i)
-    if rec_i['kind'] != 'state' or rec_i['B'] not in (24, 25):
-        raise ValueError('record %d is not a state record at W(24) or W(25)' % i)
+    if rec_i['kind'] != 'state' or rec_i['B'] not in (24, 25) or b > rec_i['B']:
+        raise ValueError('record %d is not a state record at W(24) or W(25) above W(%d)' % (i, b))
     ck = record_ckpt(rec_i)
-    if ck['B'] == 25:                      # the same boundary seen from W(24): stage 24 at rest, class x4
-        p25 = ck['period']
-        ck = dict(ck, B=24, gpu=[2] + list(ck['gpu']), period=4 * ck['period'], find_class=False)
-    else:                                  # record 560,000: the run climbed to W(25) here, and the engine's
-        nxt = plog.record(i + 1)           # class search chose the W(25) period labels: take them from the log
-        p25 = nxt['period'] - 1 if nxt.get('B') == 25 else ck['period'] // 4
-    n0, p24 = ck['n'], ck['period']
+    d = ck['B'] - b
+    ck = dict(ck, B=b, gpu=[2] * d + list(ck['gpu']), period=ck['period'] * 4 ** d, find_class=False)
     kinds = Counter()
-    st = dict(expect=i + 1, prev=rec_i)
+    st = dict(expect=i + 1, want=plog.record(i + 1))
 
     def on_period(c, h):
-        if c['B'] != 24 or (c['n'] - n0) % 4 ** 25:
-            return                         # inside a period of W(25)
-        k = st['expect']
-        if c['gpu'][0] != 2:
-            raise Mismatch('record %d: stage 24 is %d at a W(25) boundary' % (k, c['gpu'][0]))
-        c25 = dict(c, B=25, gpu=list(c['gpu'][1:]), period=p25 + (c['period'] - p24) // 4)
-        got, want = encode(state_record(k, c25, 25)), plog.raw(k)
+        w = st['want']
+        if w['kind'] != 'state' or c['B'] != b or c['n'] != w['n']:
+            return                         # inside a record's stretch
+        k, dB = st['expect'], w['B'] - b
+        if any(x != 2 for x in c['gpu'][:dB]):
+            raise Mismatch('record %d: pairs %d..%d not at rest at its boundary' % (k, b, w['B'] - 1))
+        cB = dict(c, B=w['B'], gpu=list(c['gpu'][dB:]), period=w['period'])
+        got, want = encode(state_record(k, cB, w['top'])), plog.raw(k)
         if got != want:
-            raise Mismatch('record %d (period of W(25) as 4 of W(24)): %s' % (k, diff(got, want)))
-        kinds['period of W(25) as 4 of W(24)'] += 1
-        st['expect'], st['prev'] = k + 1, decode(want)
+            raise Mismatch('record %d (period of W(%d) as %d of W(%d)): %s' % (k, w['B'], 4 ** dB, b, diff(got, want)))
+        kinds['period of W(%d) as %d of W(%d)' % (w['B'], 4 ** dB, b)] += 1
+        st['expect'] = k + 1
         if k >= j:
             raise Stop
+        st['want'] = plog.record(k + 1)
 
+    periods = (plog.record(min(j, plog.count - 1))['n'] - rec_i['n']) // 4 ** b + 4 ** (25 - b)
     try:
         try:
-            r, x = run.drive(ck, 24, 4 * max(1, j - i), on_period=on_period)
+            r, x = run.drive(ck, b, max(1, periods), on_period=on_period)
         except Stop:
             return True, 'OK', kinds
         except Mismatch as e:
@@ -179,7 +182,7 @@ def check_w24(plog, run, i, j):
     got = encode(outcome_record(k, r, x))
     if got != want:
         return False, 'MISMATCH at record %d (outcome): %s' % (k, diff(got, want)), kinds
-    kinds['to the outcome (%s), located from W(24)' % r] += 1
+    kinds['to the outcome (%s), located from W(%d)' % (r, b)] += 1
     return True, 'OK', kinds
 
 
@@ -240,7 +243,7 @@ def main(argv):
     ap.add_argument('logdir')
     ap.add_argument('--from', dest='i', type=int, default=0)
     ap.add_argument('--to', dest='j', type=int, default=None)
-    ap.add_argument('--mode', choices=('same', 'w24', 'w20'), default='same')
+    ap.add_argument('--mode', choices=('same', 'w24', 'w23', 'w22', 'w20'), default='same')
     ap.add_argument('--sample', type=int, default=0)
     ap.add_argument('--len', type=int, default=1)
     ap.add_argument('--seed', type=int, default=None)
@@ -288,7 +291,10 @@ def main(argv):
                 i -= 1
             t0 = time.time()
             try:
-                ok, msg, kinds = dict(same=check_same, w24=check_w24, w20=check_w20)[a.mode](plog, run, i, j)
+                if a.mode in ('w24', 'w23', 'w22'):
+                    ok, msg, kinds = check_small(plog, run, i, j, int(a.mode[1:]))
+                else:
+                    ok, msg, kinds = dict(same=check_same, w20=check_w20)[a.mode](plog, run, i, j)
             except RuntimeError as e:          # a record that does not match its leaf hash, an engine error
                 ok, msg, kinds = False, 'FAILED: %s' % e, Counter()
             total.update(kinds)

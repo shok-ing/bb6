@@ -53,11 +53,19 @@ BASES = {
     20: ['--base-walk', 'W20.walk', '--walk-half', '2324522934'],
     16: ['--base-codes', 'W16.bin'],
 }
+# smaller base words with their own tables, for checking on cards with less memory (about 13 GB in
+# use with W(23): 16 GB cards; about 6 GB with W(22): 8 GB cards); the run and its descents use BASES only
+LOW_BASES = {
+    23: ['--base-walk', 'W23.walk', '--walk-half', '62762119218', '--kc', '6', '--GT', '524288',
+         '--table', 't23g19', '--fast-tiles', '131072'],
+    22: ['--base-walk', 'W22.walk', '--walk-half', '20920706406', '--kc', '6', '--GT', '524288',
+         '--table', 't22g19', '--fast-tiles', '65536'],
+}
 
 
 def table_level(B):
     """Levels whose engine runs use summary tables, so that the period index (its class) matters."""
-    return '--table' in BASES.get(B, [])
+    return '--table' in (BASES.get(B) or LOW_BASES.get(B, []))
 
 
 def level_below(B):
@@ -65,7 +73,7 @@ def level_below(B):
 
 
 def level_above(B, top):
-    return min(k for k in BASES if B < k <= top)
+    return min(k for k in set(BASES) | ({top} & set(LOW_BASES)) if B < k <= top)
 
 
 def closed_entries(B):
@@ -257,7 +265,7 @@ def engine_records(B, gpu, periods, start_period=0, tag='run', extra=()):
     G = len(gpu)
     sp = os.path.join(GPU, 'sh_%s_state.txt' % tag)
     write_state(sp, B, gpu, start_period)
-    cmd = [ENGINE] + BASES[B] + [
+    cmd = [ENGINE] + (BASES.get(B) or LOW_BASES[B]) + [
         '--B', str(B), '--G', str(G), '--F', '12', '--S', '1', '--clock-cut', '160',
         '--periods', str(periods), '--state-in', sp, '--stream'] + list(extra) + (ENGINE_ARGS if B == TOP_B else [])
     log = open(os.path.join(GPU, 'sh_%s_engine.log' % tag), 'w')
